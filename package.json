@@ -1,0 +1,51 @@
+{
+  "name": "excellent-recall",
+  "version": "0.1.0",
+  "description": "Let Claude Code and Codex search your past agent sessions, with a citation for every answer. No account, no AI model, no server. Mac and Linux.",
+  "mcpName": "so.excellent/recall",
+  "type": "module",
+  "bin": {
+    "excellent-recall": "bin/excellent-recall.js"
+  },
+  "files": [
+    "bin/",
+    "server.json",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "memory",
+    "agent-memory",
+    "mcp",
+    "session-search",
+    "coding-agents",
+    "recall",
+    "excellent"
+  ],
+  "homepage": "https://excellent.so/products/recall",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/excellent-so/recall.git"
+  },
+  "bugs": {
+    "url": "https://github.com/excellent-so/recall/issues"
+  },
+  "author": {
+    "name": "Excellent",
+    "url": "https://excellent.so"
+  },
+  "license": "MIT"
+}
