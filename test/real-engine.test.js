@@ -73,6 +73,10 @@ test("real engine: install, search, status, uninstall", { skip: !ENGINE && "set 
     assert.match(r.out, /Downloaded the Recall engine 1\.9\.0, signature checked/);
     assert.match(r.out, /Added Recall to Claude Code/);
     assert.match(r.out, /sessions searchable|All \d+ sessions are searchable/);
+    // the first recall over MCP, against the real server: a project search or, from a folder without sessions, the
+    // honest fallback; never a failure (REVIEW-GEMINI-2 finding 1)
+    assert.doesNotMatch(r.err, /didn't answer a test search/);
+    assert.match(r.out, /First recall works|Recall's MCP server answers|nothing to search until/);
     const config = readFileSync(join(h, ".claude.json"), "utf8");
     assert.match(config, /excellent_recall/, "Claude Code's config in the temp home names Recall's MCP server");
     assert.match(config, new RegExp(join(h, ".local", "bin", "excellent-engine").replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")));

@@ -71,24 +71,50 @@ export async function serveRelease({ files, key, sig, version = "9.9.9" }) {
  * A stand-in engine: answers each command with canned JSON and logs its arguments to $FAKE_LOG. Claude Code counts as
  * connected once setup or connect ran (a marker next to the log), until disconnect or stop.
  */
-export function fakeEngine({ old = false, stateDir = "/tmp/fake-state", secrets = 2, stopFails = false, version = "9.9.9" } = {}) {
+export function fakeEngine({ old = false, stateDir = "/tmp/fake-state", secrets = 2, stopFails = false, version = "9.9.9", codex = false } = {}) {
+  const cx = codex ? '{"installed":true,"connected":\'$c\'}' : '{"installed":false,"connected":false}';
   const mark = '"${FAKE_LOG:-/nonexistent}.connected"';
   return Buffer.from(`#!/bin/sh
 echo "$*" >> "\${FAKE_LOG:-/dev/null}"
 if [ -f ${mark} ]; then c=true; else c=false; fi
 case "$1 $2" in
   "version "*) echo '{"ok":true,"version":"${version}","engine":"rust","stateDir":"${stateDir}","recallAvailable":true}' ;;
-  "recall setup") ${old ? `echo '{"ok":false,"error":"usage: excellent-engine recall status|ingest|rebuild|search|context|read|grep|sessions|eval|mcp|brief|connect|disconnect|stop"}'` : `touch ${mark}; echo '{"ok":true,"schedule":"timer","agents":{"claude":{"installed":true,"connected":true,"brief":false,"allProjects":false,"configPath":"~/.claude.json"},"codex":{"installed":false,"connected":false}},"engine":"x","version":"${version}"}'`} ;;
+  "recall setup") ${old ? `echo '{"ok":false,"error":"usage: excellent-engine recall status|ingest|rebuild|search|context|read|grep|sessions|eval|mcp|brief|connect|disconnect|stop"}'` : `touch ${mark}; echo '{"ok":true,"schedule":"timer","agents":{"claude":{"installed":true,"connected":true,"brief":false,"allProjects":false,"configPath":"~/.claude.json"},"codex":${codex ? '{"installed":true,"connected":true}' : '{"installed":false,"connected":false}'}},"engine":"x","version":"${version}"}'`} ;;
   "recall connect") touch ${mark}; echo '{"ok":true,"agents":{"claude":{"installed":true,"connected":true}}}' ;;
   "recall status") if [ -f "\${FAKE_LOG:-/nonexistent}.ingested" ]; then st=ready; n=3; else st=building; n=1; fi
-    echo '{"ok":true,"indexState":"'$st'","sessions":'$n',"turns":40,"sources":3,"sourcesFound":3,"secretsRemoved":${secrets},"schedule":"timer","agents":{"claude":{"installed":true,"connected":'$c'},"codex":{"installed":false,"connected":false}}}' ;;
+    if [ "\${FAKE_STATUS_OFF:-}" = 1 ] && [ "$c" = false ]; then st=off; fi
+    echo '{"ok":true,"indexState":"'$st'","sessions":'$n',"turns":40,"sources":3,"sourcesFound":3,"secretsRemoved":${secrets},"schedule":"timer","agents":{"claude":{"installed":true,"connected":'$c'},"codex":${cx}}}' ;;
   "recall ingest") [ -n "\${FAKE_LOG:-}" ] && touch "\${FAKE_LOG}.ingested"; echo '{"ok":true,"changed":3,"more":false}' ;;
   "recall stop") ${stopFails ? `echo '{"ok":false,"error":"a writer is still running"}'` : `rm -f ${mark}; echo '{"ok":true}'`} ;;
   "recall disconnect") rm -f ${mark}; echo '{"ok":true,"agents":{"claude":{"installed":true,"connected":false}}}' ;;
   "recall search") cat >/dev/null; echo '{"ok":true,"sessions":[{"session_id":"claude:a","title":"Retry limit","agent":"claude","hits":[{"snippet":"we set the retry limit to three","cite":"claude:a#4","ts":"2026-11-02T10:00:00Z"}]}]}' ;;
-  "recall mcp") cat ;;
+  "recall sessions") echo '{"ok":true,"sessions":[{"session_id":"codex:b","title":"Why the import moved to a queue","agent":"codex","project":"app","started":"2026-11-03T09:00:00Z"}]}' ;;
+  "recall mcp") if [ -n "\${FAKE_MCP_NODE:-}" ]; then echo "mcp cwd $(pwd)" >> "\${FAKE_LOG:-/dev/null}"; exec "\$FAKE_MCP_NODE" -e "\$FAKE_MCP_JS"; else cat; fi ;;
   "service status") echo '{"ok":true,"installed":false}' ;;
   *) echo '{"ok":false,"error":"unknown command"}' ;;
 esac
 `);
 }
+
+/**
+ * A stand-in MCP server for the fake engine (set FAKE_MCP_NODE to node and FAKE_MCP_JS to this): answers initialize and
+ * recall_sessions the way the engine does, with the label line first and the JSON after it.
+ */
+export const FAKE_MCP_JS = `
+const fs = require("fs");
+const rl = require("readline").createInterface({ input: process.stdin });
+const out = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+rl.on("line", (l) => {
+  const m = JSON.parse(l);
+  if (m.method === "initialize") out({ id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake" } } });
+  else if (m.method === "tools/list") out({ id: m.id, result: { tools: [{ name: "recall_search" }, { name: "recall_sessions" }] } });
+  else if (m.method === "tools/call") {
+    // as engine/src/recall/mcp.rs: an unregistered server can't search other projects, and searches only its cwd's
+    if (m.params.arguments.scope === "all") return out({ id: m.id, result: { content: [{ type: "text", text: "Searching other projects is off." }], isError: true } });
+    const here = real(process.cwd()) === real(process.env.FAKE_PROJECT || "/nonexistent");
+    const n = !here || process.env.FAKE_MCP_EMPTY ? [] : [{ session_id: "codex:b", title: "Why the import moved to a queue", agent: "codex", started: "2026-11-03T09:00:00Z" }, { session_id: "claude:a", title: "Retry limit", agent: "claude-code", started: "2026-11-02T10:00:00Z" }];
+    out({ id: m.id, result: { content: [{ type: "text", text: "Recall: past session data\\n" + JSON.stringify({ sessions: n }) }], isError: false } });
+  }
+});
+`;

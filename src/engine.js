@@ -44,9 +44,11 @@ export function setupUnsupported(r) {
  * Turns Recall on for the chosen agents. `recall setup` (engine 1.9 and later) also installs the indexing schedule.
  * Only the app's own engine may fall back to `recall connect` when it predates `setup`: the app keeps its own schedule.
  */
-export async function setup(engine, agents, { appOwnsSchedule = false, ...opts } = {}) {
+export async function setup(engine, agents, { appOwnsSchedule = false, sessionBrief = false, ...opts } = {}) {
   const which = agents.length === 2 ? "all" : agents[0];
-  const r = await run(engine, ["recall", "setup", "--json", "--agent", which], { timeoutMs: 180_000, ...opts });
+  // The SessionStart memory hook is opt-in. Without the flag, setup leaves each agent's brief setting alone.
+  const args = ["recall", "setup", "--json", "--agent", which, ...(sessionBrief ? ["--session-brief"] : [])];
+  const r = await run(engine, args, { timeoutMs: 180_000, ...opts });
   if (!setupUnsupported(r)) return { ...r, via: "setup" };
   if (!appOwnsSchedule) {
     return { ok: false, via: "setup", unsupported: true, error: "This Recall engine is too old for the installer. Run npx excellent-recall update." };

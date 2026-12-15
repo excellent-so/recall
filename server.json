@@ -5,12 +5,12 @@
   "description": "Search your coding agents' past sessions with citations. Local index, no model, no account.",
   "websiteUrl": "https://excellent.so/products/recall",
   "repository": { "url": "https://github.com/excellent-so/recall", "source": "github" },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "excellent-recall",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "mcp" }]
     }

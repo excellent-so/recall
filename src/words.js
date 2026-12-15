@@ -4,28 +4,43 @@
 
 import { formatBytes, formatCount } from "./history.js";
 
+const took = (ms) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
+
 export const APP_URL = "https://excellent.so/download?via=recall-cli";
 export const DOCS_URL = "https://excellent.so/docs/recall";
 
-const agentName = { claude: "Claude Code", codex: "Codex" };
+const agentName = { claude: "Claude Code", "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI", antigravity: "Antigravity", antigravity_cli: "Antigravity CLI" };
 export const nameOf = (a) => agentName[a] || a;
-export const listNames = (agents) => agents.map(nameOf).join(" and ");
+export const listNames = (agents) => {
+  const n = agents.map(nameOf);
+  return n.length <= 2 ? n.join(" and ") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+};
 
 export const w = {
   title: "Excellent Recall",
-  lede: "Claude Code and Codex can search what your agents did before, with the session they found it in.",
+  lede: "Your coding agents can search what they did before, with the session they found it in.",
   noModel: (os) =>
     `No account and no AI model: the index and the search run on this ${os === "macos" ? "Mac" : "computer"}.`,
 
   unsupported: (why) => `${why} Nothing was installed.`,
   noAgents:
-    "Recall works with Claude Code and Codex, and neither is on this computer. Install one, then run this again.",
+    "Recall works with Claude Code, Codex, Cursor, Gemini CLI and Antigravity, and none is on this computer. Install one, then run this again.",
 
   found: (h, agents) => {
-    const parts = agents.map((a) => `${nameOf(a)} (${formatCount(h[a].sessions)} sessions)`);
-    const bytes = agents.reduce((n, a) => n + h[a].bytes, 0);
-    return `Found ${parts.join(" and ")}: ${formatBytes(bytes)} of logs.`;
+    const parts = agents.map((a) => (h[a] ? `${nameOf(a)} (${formatCount(h[a].sessions)} ${h[a].sessions === 1 ? "session" : "sessions"})` : nameOf(a)));
+    const list = parts.length <= 2 ? parts.join(" and ") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+    return h.bytes > 0 ? `Found ${list}: ${formatBytes(h.bytes)} of Claude Code and Codex logs to index.` : `Found ${list}. No Claude Code or Codex sessions yet: Recall indexes them as they come.`;
   },
+  nothingToIndex: (clients) =>
+    `Recall indexes Claude Code and Codex sessions, and neither is on this computer, so ${listNames(clients)} would have nothing to search. Nothing was changed.`,
+  needsEngineAgent: (clients, have) =>
+    `${listNames(clients)} search the history Recall indexes from Claude Code and Codex, and Recall isn't on yet. Run npx excellent-recall --agent ${[...have, ...clients].join(",")} to turn it on with ${listNames(have)}. Nothing was changed.`,
+  clientKept: (a, where, why) =>
+    `${nameOf(a)}: left ${where} as it is (${why}). Remove the excellent_recall server there yourself; npx excellent-recall uninstall tries again.`,
+  notOursClient: (a, where) =>
+    `${nameOf(a)}'s excellent_recall entry in ${where} wasn't added by this installer, so it stays. Remove it there yourself.`,
+  uninstallAppClients: (agents) =>
+    `Took Recall out of ${listNames(agents)}. Excellent is installed, and Recall belongs to it: turn it off in Excellent, Settings, Recall.`,
   disk: (indexBytes, free) =>
     free == null
       ? `The index will take about ${formatBytes(indexBytes)}.`
@@ -34,6 +49,26 @@ export const w = {
 
   usingApp: "Excellent is installed: Recall uses the app's engine and its index.",
   confirm: (agents) => `Turn on search for ${listNames(agents)}? Agents search the project they're in.`,
+  planTitle: "What this changes:",
+  planEngine: (where) => `  Engine: ${where}`,
+  planFile: (agent, path, what) => `  ${nameOf(agent)}: ${what} ${path}`,
+  planIndex: "  Index: your existing sessions, on this computer, then new ones in the background",
+  dryRun: "Dry run: nothing was downloaded or changed. Run it without --dry-run to go ahead.",
+  paste: (agent, path, why, text) =>
+    `${nameOf(agent)}: ${path} wasn't changed because ${why}. To connect it yourself, add this to it:\n${text}`,
+  otherEntry: (agent, path) =>
+    `${nameOf(agent)}: ${path} already has an excellent_recall server that this installer didn't write. Left as it is.`,
+  proofOk: (n, ms, project) =>
+    `First recall works: from ${project}, as an agent working there would ask, an MCP search answered in ${took(ms)} with ${formatCount(n)} recent ${n === 1 ? "session" : "sessions"}.`,
+  proofTools: (n, ms, project) =>
+    `Recall's MCP server answers (${formatCount(n)} tools, ${took(ms)}). ${project} has no indexed sessions, so an agent working there finds nothing yet; in a project you've worked on with Claude Code or Codex it finds sessions like these, your newest:`,
+  proofEmpty: "The MCP server answers; no session is indexed yet, so there is nothing to search until your agents add some.",
+  proofFail: (why) => `The MCP server didn't answer a test search (${why}). npx excellent-recall doctor shows more.`,
+  readyIn: (s) => `Ready in ${s} s.`,
+  reload: (agent, how) => `  ${nameOf(agent)}: ${how}`,
+  next: "Next, in each agent:",
+  restartIt: (agents) => `  ${listNames(agents)}: restart ${agents.length === 1 ? "it" : "each"}.`,
+  thenAsk: "Then ask something like:",
   notTTY:
     "This isn't a terminal, so nothing was changed. To go ahead without questions, run: npx excellent-recall --yes",
   declined: "Nothing was changed.",
@@ -95,7 +130,7 @@ export const w = {
   newerHere: (have, rel) => `Recall's engine here (${have}) is newer than the release (${rel}). Keeping it.`,
   checksOff: "Version checks are off: status won't ask excellent.so for the latest version.",
   checksOn: "Version checks are on: status asks excellent.so for the latest version at most once a day.",
-  stopped: "Recall is off: Claude Code and Codex no longer search it, and nothing indexes in the background.",
+  stopped: "Recall is off: your agents no longer search it, and nothing indexes in the background.",
   removedEngine: (p) => `Removed ${p}`,
   keptEngine: (p, why) => `Kept ${p}: ${why}`,
   indexKept: (dir) => `Your Recall index is still in ${dir}/recall. Delete that folder to remove it.`,

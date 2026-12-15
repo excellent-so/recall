@@ -9,9 +9,10 @@
 // an older release, or removed unless this installer put it there.
 
 import { execFile, spawn } from "node:child_process";
-import { chmodSync, lstatSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { CLIENTS, CLIENT_IDS, apply as applyClient, connected as clientConnected, detectClients, plan as planClient, receiptEntryOk, remove as removeClient, snippet } from "./clients.js";
 import { fetchRelease, fileSha256, installEngine } from "./download.js";
 import * as E from "./engine.js";
 import { readJson, writeJson } from "./files.js";
@@ -26,11 +27,15 @@ import {
   isTTY,
   receiptPath,
 } from "./platform.js";
+import { firstRecall } from "./proof.js";
 import { ask, bold, dim, done, note, progress, say, warn } from "./ui.js";
 import { APP_URL, DOCS_URL, listNames, nameOf, w } from "./words.js";
 
 const PKG = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+/** Connected by the engine itself (`recall setup`). */
 const AGENTS = ["claude", "codex"];
+/** Every agent the installer can connect: the engine's two, then the clients with a JSON config (clients.js). */
+const ALL = [...AGENTS, ...CLIENT_IDS];
 /** The first release whose engine has `recall setup`. Older signed releases are refused for a standalone install. */
 export const MIN_STANDALONE_VERSION = "1.9.0";
 const FIRST_INDEX_MS = 60_000;
@@ -45,11 +50,13 @@ const union = (a = [], b = []) => [...new Set([...a, ...b])];
 class UsageError extends Error {}
 
 export function parseArgs(argv) {
-  const out = { command: "install", yes: false, agent: "all", rest: [] };
+  const out = { command: "install", yes: false, dryRun: false, agent: "all", sessionBrief: false, rest: [] };
   let commandSeen = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--yes" || a === "-y") out.yes = true;
+    else if (a === "--session-brief") out.sessionBrief = true;
+    else if (a === "--dry-run" || a === "-n") out.dryRun = true;
     else if (a === "--agent") out.agent = argv[++i];
     else if (a.startsWith("--agent=")) out.agent = a.slice(8);
     else if (a === "--help" || a === "-h") out.command = "help";
@@ -60,7 +67,11 @@ export function parseArgs(argv) {
       commandSeen = true;
     } else out.rest.push(a);
   }
-  if (!["all", ...AGENTS].includes(out.agent)) throw new UsageError("--agent must be claude, codex or all");
+  const picked = String(out.agent || "").split(",").map((a) => a.trim()).filter(Boolean);
+  if (!picked.length || picked.some((a) => !["all", ...ALL].includes(a))) {
+    throw new UsageError(`--agent must be all, or one or more of ${ALL.join(", ")} (comma-separated)`);
+  }
+  out.agents = picked.includes("all") ? ALL : ALL.filter((a) => picked.includes(a));
   return out;
 }
 
@@ -79,8 +90,26 @@ function readReceipt(env, home) {
 
 const writeReceipt = (env, home, data) => writeJson(receiptPath(env, home), { ...data, receipt: 1 });
 
-function forgetAll(env, home) {
-  for (const p of [receiptPath(env, home), checkPath(env, home)]) rmSync(p, { force: true });
+const backupDir = (env, home) => join(ownDir(env, home), "backups");
+
+/**
+ * Forgets what the installer did. Client entries it couldn't take out (`kept`) stay remembered in a receipt of their
+ * own, with their backups, so a later uninstall can finish the job; the backups folder goes once it is empty.
+ */
+function forgetAll(env, home, kept = {}, base = null) {
+  rmSync(checkPath(env, home), { force: true });
+  if (Object.keys(kept).length) {
+    // `base`: the engine stays for a kept client, and stays this installer's to remove on the next uninstall
+    const own = base || { engine: installedEnginePath(env, home), mode: "clients", sha256: null, engineWasHere: true, connectedBefore: null };
+    writeReceipt(env, home, { ...own, connectedBy: [], clients: kept, at: new Date().toISOString() });
+    return;
+  }
+  rmSync(receiptPath(env, home), { force: true });
+  try {
+    if (!readdirSync(backupDir(env, home)).length) rmSync(backupDir(env, home), { recursive: true, force: true });
+  } catch {
+    /* no backups folder */
+  }
 }
 
 /** True when the engine on disk is the very file this installer put there. */
@@ -195,7 +224,7 @@ async function firstIndex(engine, history, setupResult, env) {
     return false;
   }
   if (r.skipped === "disabled" || r.stopped === "disabled") {
-    note("Recall is turned off in Excellent. Turn it on in Excellent: Settings, Recall.");
+    note(setupResult.schedule === "app" ? "Recall is turned off in Excellent. Turn it on in Excellent: Settings, Recall." : "Recall is off here. Run npx excellent-recall with Claude Code or Codex to turn it on.");
     return false;
   }
   if (!ok(st)) {
@@ -270,7 +299,129 @@ async function standaloneVersion(dest, receipt, env) {
   return ok(v) && v.engine === "rust" && v.recallAvailable !== false ? v.version : null;
 }
 
+/** Where the engine's own settings go for Claude Code and Codex: shown in the plan; the engine does the writing. */
+function engineConfigPath(a, env, home) {
+  if (a === "claude") return join(env.CLAUDE_CONFIG_DIR || home, ".claude.json");
+  return join(env.CODEX_HOME || join(home, ".codex"), "config.toml");
+}
+
+/** `~/…` for a path in the home folder, also when one of the two came through a link (macOS /var and /private/var). */
+function tilde(p, home) {
+  let real = home;
+  try {
+    real = realpathSync(home);
+  } catch {
+    /* keep it as given */
+  }
+  for (const h of [home, real]) {
+    if (p === h) return "~";
+    if (p.startsWith(`${h}/`)) return `~${p.slice(h.length)}`;
+  }
+  return p;
+}
+
+/** This installer's own earlier entries, believed only for each client's one path. */
+function mineOf(receipt, home) {
+  const out = {};
+  for (const [id, r] of Object.entries(receipt?.clients || {})) if (receiptEntryOk(id, r, home)) out[id] = r;
+  return out;
+}
+
+/** The plan for the JSON clients: what each file gets, read now and checked again just before writing. */
+function clientPlans(clients, engine, home, mine = {}) {
+  return clients.map((id) => planClient(id, engine, home, mine[id]?.entry));
+}
+
+/** Prints the plan, the same in a dry run and before the question. */
+function showPlan({ agents, plans, engineWhere, env, home, sessionBrief = false }) {
+  say(w.planTitle);
+  say(w.planEngine(engineWhere));
+  for (const a of agents) say(w.planFile(a, tilde(engineConfigPath(a, env, home), home), "add the excellent_recall MCP server to"));
+  for (const p of plans) {
+    const what = {
+      create: "create, with the excellent_recall MCP server,",
+      add: "add the excellent_recall MCP server to",
+      update: "point the excellent_recall MCP server at the current engine in",
+      same: "already set in",
+      other: "leave as it is (an excellent_recall entry this installer didn't write)",
+      refuse: `won't change (${p.why}); you'll get the lines to paste into`,
+    }[p.action];
+    say(w.planFile(p.id, tilde(p.path, home), what));
+  }
+  if (sessionBrief) {
+    for (const a of agents) {
+      const f = a === "claude" ? join(env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "settings.json") : join(env.CODEX_HOME || join(home, ".codex"), "hooks.json");
+      say(w.planFile(a, tilde(f, home), "add the session-start recap to"));
+    }
+  }
+  say(w.planIndex);
+}
+
+/** Connects the JSON clients from their plans. Returns `{ connected: [...], receipts: { id: entry } }`. */
+function connectClients(plans, engine, env, home, mine = {}) {
+  const out = { connected: [], receipts: {} };
+  const backups = backupDir(env, home);
+  for (const p of plans) {
+    if (p.action === "same") {
+      out.connected.push(p.id);
+      continue;
+    }
+    if (p.action === "other") {
+      note(w.otherEntry(p.id, tilde(p.path, home)));
+      continue;
+    }
+    if (p.action === "refuse") {
+      note(w.paste(p.id, tilde(p.path, home), p.why, snippet(engine)));
+      continue;
+    }
+    try {
+      const r = applyClient(p, engine, backups, mine[p.id], home);
+      if (r) {
+        out.receipts[p.id] = r;
+        out.connected.push(p.id);
+      }
+    } catch (e) {
+      note(w.connectProblem(p.id, clean(e.message)));
+    }
+  }
+  return out;
+}
+
+/**
+ * Takes out the JSON-client entries this installer wrote, and says what happened to each file.
+ * Returns `{ left, kept, changed }`: `left` is every entry still remembered (not asked for, or `kept`), `kept` the ones
+ * it couldn't take out, `changed` the clients whose file it changed.
+ */
+function disconnectClients(receipt, env, home, only = null) {
+  const left = {};
+  const kept = {};
+  const changed = [];
+  for (const [id, r] of Object.entries(receipt?.clients || {})) {
+    if (!receiptEntryOk(id, r, home)) continue; // a receipt naming another path is not believed, and is dropped
+    if (only && !only.includes(id)) {
+      left[id] = r;
+      continue;
+    }
+    const res = removeClient(r, home, backupDir(env, home));
+    const where = tilde(r.path, home);
+    if (res.action === "kept") {
+      note(w.clientKept(id, where, clean(res.why)));
+      left[id] = r;
+      kept[id] = r;
+      continue;
+    }
+    const how = { restored: "put back as it was", removed: "took out the excellent_recall server", deleted: "removed the file it had made", gone: "nothing of Recall's was left" }[res.action];
+    if (res.action !== "gone") changed.push(id);
+    done(`${nameOf(id)}: ${how} (${where})`);
+  }
+  return { left, kept, changed };
+}
+
+/** True when a client entry this installer couldn't take out still starts the engine at `dest`. */
+const keptUses = (kept, dest) => Object.values(kept).some((r) => r.entry?.command === dest);
+
 async function install(opts, env, home) {
+  const t0 = Date.now();
   say(bold(w.title));
   say(w.lede);
   const plat = detectPlatform(env);
@@ -281,18 +432,25 @@ async function install(opts, env, home) {
   say(w.noModel(plat.os));
   say();
 
-  const present = detectAgents(env, home);
-  const wanted = opts.agent === "all" ? AGENTS : [opts.agent];
-  const agents = wanted.filter((a) => present[a]);
-  if (!agents.length) {
-    warn(opts.agent === "all" ? w.noAgents : `${nameOf(opts.agent)} isn't on this computer. Nothing was changed.`);
+  const present = { ...detectAgents(env, home), ...detectClients(env, home) };
+  const wanted = opts.agents || ALL;
+  const agents = AGENTS.filter((a) => wanted.includes(a) && present[a]);
+  const clients = CLIENT_IDS.filter((a) => wanted.includes(a) && present[a]);
+  if (!agents.length && !clients.length) {
+    const missing = wanted.length === ALL.length ? w.noAgents : `${listNames(wanted)} isn't on this computer. Nothing was changed.`;
+    warn(missing);
+    return 1;
+  }
+  // Recall indexes Claude Code and Codex. With neither here, the other agents would have nothing to search.
+  if (!agents.length && !AGENTS.some((a) => present[a])) {
+    warn(w.nothingToIndex(clients));
     return 1;
   }
   const history = surveyHistory(home, env);
-  const indexBytes = Math.round(agents.reduce((n, a) => n + history[a].bytes, 0) * INDEX_RATIO);
-  say(w.found(history, agents));
+  const indexBytes = Math.round(AGENTS.reduce((n, a) => n + history[a].bytes, 0) * INDEX_RATIO);
+  say(w.found(history, [...agents, ...clients]));
   const free = freeBytes(home);
-  say(w.disk(indexBytes, free));
+  if (history.bytes > 0) say(w.disk(indexBytes, free));
   if (free != null && free - indexBytes < 10e9) say(w.lowDisk);
 
   // The app's engine, when the app is installed and knows Recall: running the app's own signed engine is how the app
@@ -310,13 +468,46 @@ async function install(opts, env, home) {
   }
   say();
 
+  // Cursor, Gemini CLI or Antigravity alone: only when Recall already runs here for Claude Code or Codex.
+  if (!agents.length) {
+    const cur = await currentEngine(env, home, plat);
+    const st = cur ? await E.status(cur.engine, { env }) : null;
+    const on = ok(st) && !["off", "paused"].includes(st.indexState) && connectedIn(st).length > 0;
+    if (!on) {
+      warn(w.needsEngineAgent(clients, AGENTS.filter((a) => present[a])));
+      return 1;
+    }
+  }
+
+  // The plan, before anything is downloaded or written: the same lines for --dry-run and for the question.
+  const engineFor = app ? app.engine : dest;
+  const mine = mineOf(receipt, home);
+  const plans = clientPlans(clients, engineFor, home, mine);
+  showPlan({
+    agents,
+    plans,
+    engineWhere: app
+      ? `Excellent's own (${app.engine})`
+      : isExecutable(dest)
+        ? `the one in ${tilde(dirname(dest), home)}, or a newer signed one from excellent.so`
+        : `download from excellent.so, signature checked, to ${tilde(dest, home)}`,
+    env,
+    home,
+    sessionBrief: opts.sessionBrief,
+  });
+  say();
+  if (opts.dryRun) {
+    say(w.dryRun);
+    return 0;
+  }
+
   const tty = isTTY() && !opts.yes;
   if (!opts.yes) {
     if (!isTTY()) {
       warn(w.notTTY);
       return 1;
     }
-    if (!(await ask(w.confirm(agents), true))) {
+    if (!(await ask(w.confirm([...agents, ...clients]), true))) {
       say(w.declined);
       return 0;
     }
@@ -363,7 +554,7 @@ async function install(opts, env, home) {
     warn(`Recall's status couldn't be read, so nothing was set up: ${clean(before.error) || "the engine didn't say why"}`);
     return 1;
   }
-  const connectedBefore = receipt ? receipt.connectedBefore || [] : connectedIn(before);
+  const connectedBefore = Array.isArray(receipt?.connectedBefore) ? receipt.connectedBefore : connectedIn(before);
   const linkCreated = mode === "installed" && plat.os === "linux" ? ensureCliLink(dest) : false;
   // with the app, what this installer owns in ~/.local/bin (if anything) stays recorded as it was
   const standalone =
@@ -380,32 +571,51 @@ async function install(opts, env, home) {
     offeredApp: Boolean(receipt?.offeredApp),
     connectedBefore,
     connectedBy: receipt?.connectedBy || [],
+    clients: receipt?.clients || {},
     at: new Date().toISOString(),
   };
   writeReceipt(env, home, receipt);
   if (latest) writeJson(checkPath(env, home), { at: new Date().toISOString(), version: latest });
 
-  const s = await E.setup(engine, agents, { env, appOwnsSchedule: mode === "app" });
-  const connected = agents.filter((a) => s.agents?.[a]?.connected);
-  receipt.connectedBy = union(receipt.connectedBy, connected.filter((a) => !connectedBefore.includes(a)));
-  writeReceipt(env, home, receipt);
-  const added = connected.filter((a) => !connectedIn(before).includes(a));
-  const already = connected.filter((a) => connectedIn(before).includes(a));
-  if (added.length) done(w.connected(added));
-  if (already.length) note(`${listNames(already)} already ${already.length === 1 ? "searches" : "search"} Recall.`);
-  for (const a of agents) {
-    const st = s.agents?.[a];
-    if (st?.problem) note(w.connectProblem(a, clean(st.problem)));
-    else if (!connected.includes(a)) note(w.connectProblem(a, "not connected"));
+  let s = { ok: true, agents: {}, schedule: before?.schedule, scheduleNote: null };
+  let connected = [];
+  if (agents.length) {
+    s = await E.setup(engine, agents, { env, appOwnsSchedule: mode === "app", sessionBrief: opts.sessionBrief });
+    connected = agents.filter((a) => s.agents?.[a]?.connected);
+    receipt.connectedBy = union(receipt.connectedBy, connected.filter((a) => !connectedBefore.includes(a)));
+    writeReceipt(env, home, receipt);
+    for (const a of agents) {
+      const st = s.agents?.[a];
+      if (st?.problem) note(w.connectProblem(a, clean(st.problem)));
+      else if (!connected.includes(a)) note(w.connectProblem(a, "not connected"));
+    }
+    if (!ok(s)) warn(clean(s.error) || "Recall couldn't finish setting up.");
   }
-  if (!ok(s)) warn(clean(s.error) || "Recall couldn't finish setting up.");
-  if (!connected.length) return 1;
+  const cc = connectClients(plans, engine, env, home, mine);
+  receipt.clients = { ...receipt.clients, ...cc.receipts };
+  writeReceipt(env, home, receipt);
+
+  const all = [...connected, ...cc.connected];
+  const fresh = [...connected.filter((a) => !connectedIn(before).includes(a)), ...Object.keys(cc.receipts).filter((id) => plans.find((p) => p.id === id)?.action !== "update")];
+  const already = all.filter((a) => !fresh.includes(a));
+  if (fresh.length) done(w.connected(fresh));
+  if (already.length) note(`${listNames(already)} already ${already.length === 1 ? "searches" : "search"} Recall.`);
+  if (!all.length) return 1;
 
   const indexed = await firstIndex(engine, history, s, env);
   if (!indexed) return 1;
+
+  // The first recall, through MCP, the way the agents will ask
+  const proof = await firstRecall(engine, { env, home, cwd: process.cwd() });
+  sayProof(proof, home);
   say();
-  say(w.restart(connected));
+  const restartable = all.filter((a) => AGENTS.includes(a));
+  say(w.next);
+  if (restartable.length) say(w.restartIt(restartable));
+  for (const id of cc.connected) say(w.reload(id, CLIENTS[id].reload));
+  say(w.thenAsk);
   say(w.example);
+  say(dim(w.readyIn(Math.max(1, Math.round((Date.now() - t0) / 1000)))));
   say();
 
   if (plat.os === "macos" && mode !== "app" && !receipt.offeredApp) {
@@ -418,7 +628,24 @@ async function install(opts, env, home) {
   } else if (plat.os === "linux") {
     say(dim(w.linuxMachines));
   }
-  return ok(s) && connected.length === agents.length ? 0 : 1;
+  return ok(s) && all.length === agents.length + clients.length && proof.ok ? 0 : 1;
+}
+
+/** Says what the first recall showed, in the words of what was really checked. */
+function sayProof(proof, home) {
+  if (!proof.ok) {
+    warn(w.proofFail(clean(proof.error)));
+    return;
+  }
+  if (proof.how === "empty") {
+    note(w.proofEmpty);
+    return;
+  }
+  if (proof.how === "project") done(w.proofOk(proof.sessions.length, proof.ms, tilde(clean(proof.project), home)));
+  else note(w.proofTools(proof.tools.length, proof.ms, tilde(clean(proof.project), home)));
+  for (const it of proof.sessions) {
+    note(dim([clean(it.started), nameOf(clean(it.agent))].filter(Boolean).join(" · ")) + `  ${clean(it.title) || clean(it.id)}`);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -463,6 +690,11 @@ async function status(opts, env, home) {
     if (!r?.installed) continue;
     note(`${nameOf(a)}: ${r.connected ? "searches Recall" : "not connected"}${r.problem ? ` (${clean(r.problem)})` : ""}`);
   }
+  const mineNow = mineOf(readReceipt(env, home), home);
+  for (const id of CLIENT_IDS) {
+    const on = clientConnected(id, cur.engine, home, mineNow[id]?.entry);
+    if (mineNow[id] || on) note(`${nameOf(id)}: ${on ? "searches Recall" : "not connected"}`);
+  }
   if (st.lastRun?.stopped && st.lastRun.stopped !== "budget") note(`Last run stopped: ${clean(st.lastRun.stopped)}`);
   if (st.schedule) note(`Background indexing: ${scheduleWords[st.schedule] || clean(st.schedule)}`);
   note(dim(`Engine ${cur.version} at ${cur.engine}`));
@@ -473,10 +705,49 @@ async function status(opts, env, home) {
   return 0;
 }
 
+/** `agents on|off <client>`: the same file handling as setup and uninstall. */
+function clientOnOff(action, id, cur, receipt, env, home) {
+  const mine = mineOf(receipt, home);
+  const where = tilde(CLIENTS[id].config(home), home);
+  if (action === "off") {
+    if (!mine[id]) {
+      const p = planClient(id, cur.engine, home);
+      if (p.action === "refuse") {
+        say(`${nameOf(id)}: ${where} can't be checked (${clean(p.why)}). Look for excellent_recall there yourself.`);
+        return 1;
+      }
+      if (p.action === "same" || p.action === "other") {
+        say(w.notOursClient(id, where));
+        return 1;
+      }
+      say(`${nameOf(id)} doesn't search Recall. Nothing was changed.`);
+      return 0;
+    }
+    const r = disconnectClients(receipt, env, home, [id]);
+    writeReceipt(env, home, { ...receipt, clients: r.left });
+    try {
+      if (!readdirSync(backupDir(env, home)).length) rmSync(backupDir(env, home), { recursive: true, force: true });
+    } catch {
+      /* no backups folder */
+    }
+    return Object.keys(r.kept).length ? 1 : 0;
+  }
+  const [p] = clientPlans([id], cur.engine, home, mine);
+  const cc = connectClients([p], cur.engine, env, home, mine);
+  if (!cc.connected.length) return 1;
+  if (cc.receipts[id]) {
+    // no setup receipt yet: start one that remembers only this entry, so uninstall and agents off can take it out
+    const base = receipt || { engine: installedEnginePath(env, home), mode: cur.mode, sha256: null, engineWasHere: true, connectedBefore: null, connectedBy: [] };
+    writeReceipt(env, home, { ...base, clients: { ...(base.clients || {}), ...cc.receipts }, at: new Date().toISOString() });
+  }
+  done(`${nameOf(id)} searches Recall. Next: ${CLIENTS[id].reload}`);
+  return 0;
+}
+
 async function agentsCmd(opts, env, home) {
   const [action, which] = opts.rest;
-  if (action && (!["on", "off"].includes(action) || !AGENTS.includes(which))) {
-    throw new UsageError("Usage: npx excellent-recall agents [on|off claude|codex]");
+  if (action && (!["on", "off"].includes(action) || !ALL.includes(which))) {
+    throw new UsageError(`Usage: npx excellent-recall agents [on|off ${ALL.join("|")}]`);
   }
   const cur = await currentEngine(env, home);
   if (!cur) {
@@ -494,10 +765,18 @@ async function agentsCmd(opts, env, home) {
       const state = !r?.installed ? "not on this computer" : r.connected ? "searches Recall" : "not connected";
       say(`${nameOf(a)}: ${state}${r?.problem ? ` (${clean(r.problem)})` : ""}`);
     }
-    say(dim("Turn one on or off: npx excellent-recall agents on codex, npx excellent-recall agents off codex"));
+    const present = detectClients(env, home);
+    const mineNow = mineOf(readReceipt(env, home), home);
+    for (const id of CLIENT_IDS) {
+      const on = clientConnected(id, cur.engine, home, mineNow[id]?.entry);
+      const state = on ? "searches Recall" : present[id] ? "not connected" : "not on this computer";
+      say(`${nameOf(id)}: ${state}`);
+    }
+    say(dim("Turn one on or off: npx excellent-recall agents on cursor, npx excellent-recall agents off cursor"));
     return 0;
   }
   const receipt = readReceipt(env, home);
+  if (CLIENT_IDS.includes(which)) return clientOnOff(action, which, cur, receipt, env, home);
   if (action === "off") {
     const r = await E.disconnect(cur.engine, which, { env });
     if (!ok(r)) {
@@ -603,9 +882,10 @@ async function uninstall(opts, env, home) {
   const app = await recallApp(env, home, plat);
   if (app) {
     if (!ownsEngine(receipt)) {
-      forgetAll(env, home);
-      say(w.uninstallApp);
-      return 0;
+      const d = disconnectClients(receipt, env, home);
+      forgetAll(env, home, d.kept);
+      say(d.changed.length ? w.uninstallAppClients(d.changed) : w.uninstallApp);
+      return Object.keys(d.kept).length ? 1 : 0;
     }
     // agents connected through this installer may still run its engine: remove it only when none is connected
     const st = await E.status(app.engine, { env });
@@ -613,11 +893,17 @@ async function uninstall(opts, env, home) {
       say(w.uninstallAppKept(dest));
       return 1;
     }
+    const d = disconnectClients(receipt, env, home);
+    if (keptUses(d.kept, dest)) {
+      note(w.keptEngine(dest, "an agent's settings still start it"));
+      forgetAll(env, home, d.kept, receipt);
+      return 1;
+    }
     rmSync(dest, { force: true });
     removeOwnLink(dest, receipt);
-    forgetAll(env, home);
+    forgetAll(env, home, d.kept);
     say(w.uninstallAppRemoved(dest));
-    return 0;
+    return Object.keys(d.kept).length ? 1 : 0;
   }
 
   if (!receipt) {
@@ -627,9 +913,10 @@ async function uninstall(opts, env, home) {
   if (!isExecutable(dest)) {
     if (!receipt.sha256) {
       // set up through the app, which is gone now: removing the app took Recall out of the agents
-      forgetAll(env, home);
-      say(w.notInstalled);
-      return 0;
+      const d = disconnectClients(receipt, env, home);
+      forgetAll(env, home, d.kept);
+      if (!d.changed.length) say(w.notInstalled);
+      return Object.keys(d.kept).length ? 1 : 0;
     }
     warn(w.missingEngine(dest));
     return 1;
@@ -648,10 +935,12 @@ async function uninstall(opts, env, home) {
       }
       if (r.note) note(clean(r.note));
     }
-    say(mine.length ? w.keptOthers(mine) : w.keptOthersNone);
+    const d = disconnectClients(receipt, env, home);
+    const out = [...mine, ...d.changed];
+    say(out.length ? w.keptOthers(out) : w.keptOthersNone);
     if (ownsEngine(receipt)) note(w.keptEngine(dest, "Recall was already in use here"));
-    forgetAll(env, home);
-    return 0;
+    forgetAll(env, home, d.kept);
+    return Object.keys(d.kept).length ? 1 : 0;
   }
 
   const r = await E.stop(dest, { env });
@@ -662,10 +951,11 @@ async function uninstall(opts, env, home) {
   }
   done(w.stopped);
   if (r.note) note(clean(r.note));
+  const d = disconnectClients(receipt, env, home);
 
   if (ownsEngine(receipt)) {
-    let keep = null;
-    if (plat.ok && plat.os === "linux") {
+    let keep = keptUses(d.kept, dest) ? "an agent's settings still start it" : null;
+    if (!keep && plat.ok && plat.os === "linux") {
       const svc = await E.run(dest, ["service", "status"], { env, timeoutMs: 30_000 });
       if (!ok(svc) || svc.installed !== false) keep = "Excellent's watch service may use it";
     }
@@ -678,9 +968,9 @@ async function uninstall(opts, env, home) {
   } else {
     note(w.keptEngine(dest, "it isn't the file this installer put there"));
   }
-  forgetAll(env, home);
+  forgetAll(env, home, d.kept, ownsEngine(receipt) && isExecutable(dest) ? receipt : null);
   if (v.stateDir) say(w.indexKept(v.stateDir));
-  return 0;
+  return Object.keys(d.kept).length ? 1 : 0;
 }
 
 async function index(opts, env, home) {
@@ -744,7 +1034,8 @@ async function doctor(opts, env, home) {
   say(`Platform: ${plat.ok ? `${plat.os} ${plat.arch}` : plat.why}`);
   say(`Node: ${process.version}`);
   const agents = detectAgents(env, home);
-  say(`Agents found: ${AGENTS.filter((a) => agents[a]).map(nameOf).join(", ") || "none"}`);
+  const found = { ...agents, ...detectClients(env, home) };
+  say(`Agents found: ${ALL.filter((a) => found[a]).map(nameOf).join(", ") || "none"}`);
   const receipt = readReceipt(env, home);
   const cur = await currentEngine(env, home, plat);
   const whose = !cur ? "" : cur.mode === "app" ? "the Excellent app's" : ownsEngine(receipt) ? "installed by this installer" : "installed another way";
@@ -759,8 +1050,18 @@ async function doctor(opts, env, home) {
     if (!ok(st)) say(`Recall: status failed: ${clean(st.error)}`);
     else {
       say(`Recall: ${st.indexState}, ${formatCount(sessionsOf(st))} sessions`);
-      const conn = connectedIn(st);
+      const mineNow = mineOf(receipt, home);
+      const conn = [...connectedIn(st), ...CLIENT_IDS.filter((id) => clientConnected(id, cur.engine, home, mineNow[id]?.entry))];
       say(`Searching: ${conn.length ? listNames(conn) : "no agent"}`);
+      const proof = await firstRecall(cur.engine, { env, home, cwd: process.cwd() });
+      const how = !proof.ok
+        ? `failed (${clean(proof.error)})`
+        : proof.how === "project"
+          ? `answered in ${(proof.ms / 1000).toFixed(1)} s in ${tilde(clean(proof.project), home)}, ${proof.sessions.length} sessions`
+          : proof.how === "tools"
+            ? `the server answers (${proof.tools.length} tools); ${tilde(clean(proof.project), home)} has no indexed sessions`
+            : "the server answers; nothing is indexed yet";
+      say(`MCP test: ${how}`);
     }
   }
   const checks = readJson(settingsPath(env, home))?.versionCheck === false ? "off" : "on";
@@ -790,9 +1091,10 @@ async function mcp(opts, env, home) {
 }
 
 function help() {
-  say(`${bold("npx excellent-recall")}            set up Recall for Claude Code and Codex`);
+  say(`${bold("npx excellent-recall")}            set up Recall for every coding agent it finds`);
+  say("npx excellent-recall --dry-run  show what would change, change nothing");
   say("npx excellent-recall status     what is indexed and which agents search it");
-  say("npx excellent-recall agents     which agents search Recall; agents on|off claude|codex");
+  say("npx excellent-recall agents     which agents search Recall; agents on|off <agent>");
   say("npx excellent-recall search …   search your past sessions from the terminal");
   say("npx excellent-recall index      index new sessions now");
   say("npx excellent-recall update     get the newest engine (signature checked); update off|on for version checks");
@@ -800,7 +1102,8 @@ function help() {
   say("npx excellent-recall doctor     what this installer sees on this computer");
   say("npx excellent-recall mcp        Recall's MCP server, for a client's config (after setup)");
   say("");
-  say("Options: --yes (no questions), --agent claude|codex|all");
+  say(`Options: --yes (no questions), --dry-run, --agent all|${ALL.join(",")} (comma-separated)`);
+  say("Memory at the start of each session is off. Add it with --session-brief.");
   say(`More: ${DOCS_URL}`);
   return 0;
 }
@@ -823,6 +1126,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, home
     }
     const fn = commands[opts.command];
     if (!fn) throw new UsageError(`Unknown command ${opts.command}`);
+    if (opts.dryRun && opts.command !== "install") throw new UsageError(`--dry-run works with setup only, not ${opts.command}`);
     return await fn(opts, env, home);
   } catch (e) {
     if (e instanceof UsageError) {

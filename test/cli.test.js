@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { surveyHistory } from "../src/history.js";
-import { cleanup, fakeEngine, makeKey, serveRelease, tmp } from "./helpers.js";
+import { FAKE_MCP_JS, cleanup, fakeEngine, makeKey, serveRelease, tmp } from "./helpers.js";
 
 after(cleanup);
 
@@ -50,6 +50,9 @@ function baseEnv(h, extra) {
     EXCELLENT_RECALL_ISOLATED: "1",
     EXCELLENT_HOME_OVERRIDE: h,
     EXCELLENT_STATE_DIR: join(h, "state"),
+    FAKE_MCP_NODE: process.execPath,
+    FAKE_MCP_JS,
+    FAKE_PROJECT: h,
     ...extra,
   };
 }
@@ -78,11 +81,12 @@ test("Linux: download, check, set up, index, then uninstall", async () => {
     assert.match(r.out, /Downloaded the Recall engine 9\.9\.9, signature checked/);
     assert.match(r.out, /Added Recall to Claude Code\. npx excellent-recall uninstall takes it out again\./);
     assert.match(r.out, /All 3 sessions are searchable\./);
-    assert.match(r.out, /Restart Claude Code/);
+    assert.match(r.out, /Claude Code: restart it\./);
     assert.doesNotMatch(r.out, /free Mac app/, "no app offer on Linux");
     assert.ok(existsSync(enginePath(h)));
     assert.ok(existsSync(join(h, ".local", "bin", "excellent")), "the excellent link, as install.sh makes");
     assert.match(log(h), /recall setup --json --agent claude/);
+    assert.doesNotMatch(log(h), /--session-brief/, "the session-start hook is opt-in");
     assert.match(log(h), /recall ingest --json --budget-ms/);
 
     const s = await run(["status"], env);
@@ -105,6 +109,19 @@ test("Linux: download, check, set up, index, then uninstall", async () => {
     assert.ok(!existsSync(receiptFile(h)));
     assert.match(u.out, /index is still in .*state\/recall/);
     assert.match(log(h), /recall stop --json/);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("--session-brief is the only way setup asks for the session-start hook", async () => {
+  const key = makeKey();
+  const h = home();
+  const { srv, env } = await setUp(h, key);
+  try {
+    const r = await run(["--yes", "--session-brief"], env);
+    assert.equal(r.code, 0, r.err + r.out);
+    assert.match(log(h), /recall setup --json --agent claude --session-brief/);
   } finally {
     await srv.close();
   }
@@ -417,7 +434,7 @@ test("unsupported systems and no agents stop before anything is installed", asyn
   const oldMac = await run(["--yes"], baseEnv(h, { EXCELLENT_RECALL_PLATFORM: "darwin", EXCELLENT_RECALL_DARWIN: "22.6.0" }));
   assert.match(oldMac.err, /macOS 14 or later/);
   const none = await run(["--yes"], baseEnv(h, { EXCELLENT_RECALL_PLATFORM: "linux", EXCELLENT_RECALL_ARCH: "x64" }));
-  assert.match(none.err, /neither is on this computer/);
+  assert.match(none.err, /none is on this computer/);
 });
 
 test("history survey reads names and sizes only", async () => {
@@ -432,7 +449,8 @@ test("history survey reads names and sizes only", async () => {
 
 test("usage errors exit 2", async () => {
   const h = tmp();
-  assert.equal((await run(["--agent", "cursor"], baseEnv(h))).code, 2);
+  assert.equal((await run(["--agent", "notepad"], baseEnv(h))).code, 2);
+  assert.equal((await run(["--agent", "cursor,"], baseEnv(h))).code, 1, "a trailing comma is fine; Cursor isn't here");
   assert.equal((await run(["frobnicate"], baseEnv(h))).code, 2);
   assert.equal((await run(["update", "sideways"], baseEnv(h))).code, 2);
   assert.equal((await run(["--help"], baseEnv(h))).code, 0);
@@ -493,7 +511,7 @@ test("mcp: the engine's MCP server over stdio, nothing else on stdout", async ()
     assert.equal((await run(["--yes"], env)).code, 0);
     const msg = '{"jsonrpc":"2.0","id":1,"method":"ping"}\n';
     const r = await new Promise((resolve) => {
-      const c = spawn(process.execPath, [BIN, "mcp"], { env, stdio: ["pipe", "pipe", "pipe"] });
+      const c = spawn(process.execPath, [BIN, "mcp"], { env: { ...env, FAKE_MCP_NODE: "" }, stdio: ["pipe", "pipe", "pipe"] });
       let out = "";
       c.stdout.on("data", (d) => (out += d));
       c.on("close", (code) => resolve({ code, out }));
