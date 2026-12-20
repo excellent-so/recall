@@ -528,3 +528,10 @@ test("mcp: the engine's MCP server over stdio, nothing else on stdout", async ()
   assert.equal(none.out, "");
   assert.match(none.err, /isn't installed here/);
 });
+
+test("the agent skill has valid front matter and names the Recall tools", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const doc = await readFile(new URL("../skills/excellent-recall/SKILL.md", import.meta.url), "utf8");
+  assert.match(doc, /^---\nname: excellent-recall\ndescription: .{80,1024}\n---\n/);
+  for (const tool of ["recall_search", "recall_read", "recall_grep", "recall_sessions"]) assert.ok(doc.includes(tool), tool);
+});

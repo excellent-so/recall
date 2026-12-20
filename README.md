@@ -83,6 +83,15 @@ Agents: `claude`, `codex`, `cursor`, `gemini`, `antigravity`, `antigravity_cli`,
 Recall doesn't add memory when a session starts unless you ask. To turn it on for Claude Code and Codex, run setup
 with `--session-brief`: the agent's model then receives a short recap of the project at the start of each session.
 
+## As an agent skill
+
+```bash
+npx skills add excellent-so/recall
+```
+
+The `excellent-recall` skill tells Claude Code, Codex and other agents that read `SKILL.md` when to search past
+sessions and how to cite them, and offers setup when Recall isn't installed yet.
+
 ## Other MCP clients
 
 For a client the installer doesn't know, add this after setup:
