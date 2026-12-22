@@ -8,13 +8,23 @@ export const bold = wrap("1");
 export const dim = wrap("2");
 export const green = wrap("32");
 
-export const say = (s = "") => process.stdout.write(`${s}\n`);
-export const warn = (s) => process.stderr.write(`${s}\n`);
+// `excellent join --json` (join/events.js) takes the words and the questions: stdout then carries only its events
+let sink = null;
+export function useSink(s) {
+  sink = s;
+  return () => {
+    if (sink === s) sink = null;
+  };
+}
+
+export const say = (s = "") => (sink ? sink.log("info", s) : process.stdout.write(`${s}\n`));
+export const warn = (s) => (sink ? sink.log("warn", s) : process.stderr.write(`${s}\n`));
 export const done = (s) => say(`${green("✓")} ${s}`);
 export const note = (s) => say(`  ${s}`);
 
 /** Yes/no question. `def` is the answer for Return, and for every run without a terminal. */
 export async function ask(question, def, { tty = process.stdin.isTTY && process.stdout.isTTY } = {}) {
+  if (sink) return sink.ask(question, def);
   if (!tty) return def;
   const hint = def ? "[Y/n]" : "[y/N]";
   const rl = createInterface({ input: process.stdin, output: process.stdout });

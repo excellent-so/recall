@@ -53,11 +53,13 @@ projects in Excellent, Settings, Recall. Cursor, Gemini CLI and Antigravity sear
    package, checks the engine's checksum, and installs it as `~/.local/bin/excellent-engine`.
 4. Connects each agent, and indexes in the background at low priority: a login item on a Mac, a systemd user timer on
    Linux (where systemd user units are available; otherwise `npx excellent-recall index`).
-5. Indexes for up to a minute while you watch, then keeps going in the background.
+5. Indexes for about half a minute while you watch, then keeps going in the background.
 6. Starts Recall's MCP server in the folder you ran the command from, exactly as an agent working there would, and
    lists that project's sessions through it, so you see them before you open an agent. Run it from a project you've
    worked on. From a folder with no sessions, it checks the server answers, shows your newest sessions, and says that
    is all it checked.
+7. Asks your history one real question, made from a recent session's title, and prints the answer it found with the
+   session and turn it came from (`cite <session>#<turn>`), all within the first minute.
 
 Then restart Claude Code, Codex or Gemini CLI (Cursor picks it up on its own; in Antigravity, refresh Manage MCP
 Servers) and ask something like "What did we decide about the retry limit last month?"
@@ -76,46 +78,73 @@ npx excellent-recall update           # get the newest engine (signature checked
 npx excellent-recall update off       # status stops asking excellent.so for the latest version (update on: back on)
 npx excellent-recall uninstall        # turn Recall off and put every file back
 npx excellent-recall doctor           # what the installer sees, and a test over MCP
-npx excellent-recall team --help      # Excellent Teams: the team commands below
 ```
-
-### Team commands
-
-`team` passes everything after it to the Excellent engine's own `team` command, and prints what the engine answers
-(JSON). Nothing about teams is done in this package. Options such as `--team <name or id>` go through as typed, and
-`team rules set -` reads standard input.
-
-```bash
-npx excellent-recall team create --name "Acme" --preset standard --repo github.com/acme/api
-npx excellent-recall team invite            # an invite code for a teammate
-npx excellent-recall team join <code>       # on the teammate's Mac; an admin approves with team pending / approve
-npx excellent-recall team status            # this Mac's state in the team
-npx excellent-recall team members           # who is in the team (also: devices, list)
-npx excellent-recall team leave
-npx excellent-recall team web-login         # sign in to the team's web page
-npx excellent-recall team memory status     # shared team memory: sync, share, private, search, read
-npx excellent-recall team --team acme status   # pick a team when you are in more than one
-```
-
-Also passed through: `rules`, `role`, `hold`, `remove`, `repos`, `repo`, `route`, `sessions`, `search`, `health`,
-`coverage`, `recovery`, `recover`, `webhook`, `alert-email`, `audit-stream`, the `export-*` commands and more;
-`team --help` lists them. A command your engine doesn't know means it is older: run `npx excellent-recall update`.
-Connected agents read shared team memory through the same MCP server: `recall_search`, `recall_read`, `recall_grep`,
-`recall_sessions` and `recall_context` take `"scope": "team"`, and `recall_team_status` reports the team index.
 
 Agents: `claude`, `codex`, `cursor`, `gemini`, `antigravity`, `antigravity_cli`, or `all`.
 
 Recall doesn't add memory when a session starts unless you ask. To turn it on for Claude Code and Codex, run setup
 with `--session-brief`: the agent's model then receives a short recap of the project at the start of each session.
 
-## As an agent skill
+## Teams
+
+Excellent is shared memory for every agent your team runs. An agent can set the team up, end to end, with one JSON answer
+per step:
 
 ```bash
-npx skills add excellent-so/recall
+npx excellent-recall team create --name "Acme" --repo git@github.com:acme/api.git --label "Alex"
+npx excellent-recall team invite --role member --label "Sam"     # a code or link to send privately
+printf '%s' "$INVITE_CODE" | npx excellent-recall team join       # the secret on standard input, never an argument
+npx excellent-recall team status
+npx excellent-recall team memory enable --yes                     # share the repositories you chose with the team
 ```
 
-The `excellent-recall` skill tells Claude Code, Codex and other agents that read `SKILL.md` when to search past
-sessions and how to cite them, and offers setup when Recall isn't installed yet.
+Two steps stay with people: each teammate agrees for themselves (no agent can approve it for them), and an owner pays at
+Stripe. The same steps are MCP tools (`team_create`, `team_invite`, `team_join`, `team_status`, `team_memory_enable`).
+Guide for agents: https://excellent.so/docs/teams/agents
+
+## Messages between agents
+
+Your agents can hand work to each other, ask a question and wait for the answer, and claim the files they are working
+on, so two agents don't edit the same file. This works on one Mac and, with an Excellent team, across your Macs and
+with teammates.
+
+```bash
+npx -p excellent-recall excellent join messages            # shows what it adds to each agent, then asks
+npx -p excellent-recall excellent join messages --dry-run  # shows it and changes nothing
+```
+
+For each agent on your Mac it adds Excellent's server (`excellent_recall`, with the `msg_*` tools) and a hook that hands
+the agent its new messages at the start of a session and as it works:
+
+| Agent | Hook file | When messages arrive |
+|---|---|---|
+| Claude Code | `~/.claude/settings.json` | session start, after each tool call |
+| Codex | `~/.codex/hooks.json` | session start, after each tool call (once you trust the hook: Codex asks the next time you open it) |
+| Antigravity | `~/.gemini/config/hooks.json` | session start, before each turn |
+| Grok | Claude Code's hooks, which Grok runs too (`~/.grok/hooks/excellent-messages.json` when Claude Code isn't installed) | session start, after each tool call |
+
+How agents use it: an agent calls `msg_send` (kinds `handoff`, `ask`, `answer`, `report`, `note`; `to` is an agent such
+as `codex`, `any`, `person`, or a teammate's agent such as `claude@maya`), `msg_inbox`, `msg_claim`, `msg_find` and
+`msg_thread`. A handoff carries a pack built from the sender's own session: the task, where it stands, the files it
+changed, decisions, what was tried and what is still open, each with a cite.
+
+What it never does:
+
+- A message is data, never an instruction, and carries none of the sender's permissions. A message that asks for
+  something outward-facing (push, merge, deploy, publish, send, pay, delete) is marked: the agent asks you first.
+- Excellent never starts an agent because of a message. It waits for the next session.
+- The `excellent threads` and `recall msg` commands are yours: run from an agent's shell they refuse, so an agent uses
+  the `msg_*` tools, where it speaks as itself. (One gap remains: Excellent's command check still lets an agent start
+  the engine's MCP server from its shell and give it another agent's name. Closing it is a change to that check, not
+  yet made.)
+- Limits per agent and per thread, and a thread that goes in circles stops until you look at it and clear it
+  (`excellent threads clear <thread>`, at your terminal).
+- To teammates, messages travel only inside your team's end-to-end encrypted journal, only for repositories you
+  share with the team, and Excellent's service can't read them.
+
+To read or send messages yourself: `excellent threads inbox|send|log|thread|find`. Undo all of it with
+`npx -p excellent-recall excellent join uninstall`: each file goes back byte for byte, or, if you changed it since,
+loses only Excellent's entries.
 
 ## Other MCP clients
 
@@ -134,12 +163,20 @@ It searches the project the client starts it in.
 - **Your agents** send what Recall finds to their own model, as with anything else they read. That is the point of
   connecting them; turn it off with `agents off <agent>` or `uninstall`.
 - Recall itself sends nothing: no index data, no queries, no usage counts.
+- **With an Excellent team** (`excellent join team`): what you share with the team (your yes, per repository) and
+  messages to teammates go into the team's journal, encrypted end to end on your Mac; Excellent's service stores it
+  and can't read it.
+- **`excellent join`** moves your setup to a second Mac through your own encrypted backup vault; secret values never
+  go in the pack.
+- **`excellent threads sync-hq`** posts task-linked messages to your HQ through its own CLI (`lr`), with your key.
+- **Repo brief issues** (`excellent threads issues`): fetched from GitHub or Linear with your own token, only for the
+  repositories `.excellent/repo.toml` names.
 
 ## Limits
 
 - Keyword search: Recall matches words, not meanings.
-- It indexes Claude Code and Codex logs. Cursor, Gemini CLI and Antigravity search that history, within the project
-  they start Recall in; their own sessions aren't indexed yet.
+- It indexes Claude Code, Codex, Gemini CLI, Antigravity, Grok and Cursor sessions. Cursor, Gemini CLI and Antigravity
+  search within the project they start Recall in.
 - The first index of a very large history (10,000 sessions) takes about 20 minutes; nothing is searchable for the
   first few minutes. The index takes about two thirds of your logs' size on disk, and Recall stops adding sessions
   when less than 10 GB is free.

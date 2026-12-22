@@ -1,11 +1,12 @@
 {
   "name": "excellent-recall",
-  "version": "0.3.0",
-  "description": "One command gives Claude Code, Codex, Cursor, Gemini CLI and Antigravity a search of your past agent sessions, with a citation for every match. No account, no API key, no AI model. Apple silicon Mac and Linux.",
+  "version": "0.3.1",
+  "description": "Shared memory for every agent your team runs. One command gives Claude Code, Codex, Cursor, Gemini CLI and Antigravity a search of past agent sessions, yours and your team's, with a citation for every match. Apple silicon Mac and Linux.",
   "mcpName": "so.excellent/recall",
   "type": "module",
   "bin": {
-    "excellent-recall": "bin/excellent-recall.js"
+    "excellent-recall": "bin/excellent-recall.js",
+    "excellent": "bin/excellent.js"
   },
   "files": [
     "bin/",
@@ -22,7 +23,7 @@
     "linux"
   ],
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "sh ../scripts/disk/test-temp.sh run node --test test/*.test.js"
   },
   "keywords": [
     "claude-code",
