@@ -76,7 +76,32 @@ npx excellent-recall update           # get the newest engine (signature checked
 npx excellent-recall update off       # status stops asking excellent.so for the latest version (update on: back on)
 npx excellent-recall uninstall        # turn Recall off and put every file back
 npx excellent-recall doctor           # what the installer sees, and a test over MCP
+npx excellent-recall team --help      # Excellent Teams: the team commands below
 ```
+
+### Team commands
+
+`team` passes everything after it to the Excellent engine's own `team` command, and prints what the engine answers
+(JSON). Nothing about teams is done in this package. Options such as `--team <name or id>` go through as typed, and
+`team rules set -` reads standard input.
+
+```bash
+npx excellent-recall team create --name "Acme" --preset standard --repo github.com/acme/api
+npx excellent-recall team invite            # an invite code for a teammate
+npx excellent-recall team join <code>       # on the teammate's Mac; an admin approves with team pending / approve
+npx excellent-recall team status            # this Mac's state in the team
+npx excellent-recall team members           # who is in the team (also: devices, list)
+npx excellent-recall team leave
+npx excellent-recall team web-login         # sign in to the team's web page
+npx excellent-recall team memory status     # shared team memory: sync, share, private, search, read
+npx excellent-recall team --team acme status   # pick a team when you are in more than one
+```
+
+Also passed through: `rules`, `role`, `hold`, `remove`, `repos`, `repo`, `route`, `sessions`, `search`, `health`,
+`coverage`, `recovery`, `recover`, `webhook`, `alert-email`, `audit-stream`, the `export-*` commands and more;
+`team --help` lists them. A command your engine doesn't know means it is older: run `npx excellent-recall update`.
+Connected agents read shared team memory through the same MCP server: `recall_search`, `recall_read`, `recall_grep`,
+`recall_sessions` and `recall_context` take `"scope": "team"`, and `recall_team_status` reports the team index.
 
 Agents: `claude`, `codex`, `cursor`, `gemini`, `antigravity`, `antigravity_cli`, or `all`.
 

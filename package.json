@@ -1,6 +1,6 @@
 {
   "name": "excellent-recall",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "One command gives Claude Code, Codex, Cursor, Gemini CLI and Antigravity a search of your past agent sessions, with a citation for every match. No account, no API key, no AI model. Apple silicon Mac and Linux.",
   "mcpName": "so.excellent/recall",
   "type": "module",

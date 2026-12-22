@@ -529,9 +529,54 @@ test("mcp: the engine's MCP server over stdio, nothing else on stdout", async ()
   assert.match(none.err, /isn't installed here/);
 });
 
+test("team: every argument, flag and stdin goes to the engine unchanged", async () => {
+  const key = makeKey();
+  const h = home();
+  const { srv, env } = await setUp(h, key);
+  try {
+    assert.equal((await run(["--yes"], env)).code, 0);
+    const c = await run(["team", "create", "--name", "Acme Co", "--preset", "managed", "--repo", "github.com/acme/api"], env);
+    assert.equal(c.code, 0, c.err);
+    assert.equal(JSON.parse(c.out).ok, true);
+    assert.match(log(h), /^team create --name Acme Co --preset managed --repo github\.com\/acme\/api$/m, "flags the installer doesn't know reach the engine");
+    for (const sub of [["status"], ["members"], ["invite", "--role", "contributor"], ["join", "ABCD-1234", "--yes"], ["web-login"], ["leave"]]) {
+      const r = await run(["team", ...sub, "--team", "acme"], env);
+      assert.equal(r.code, 0, r.err);
+      assert.equal(JSON.parse(r.out).args, `team ${sub.join(" ")} --team acme`);
+    }
+    const input = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [BIN, "team", "rules", "set", "-"], { env, stdio: ["pipe", "pipe", "pipe"] });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.on("close", () => resolve(out));
+      child.stdin.end("retention 30");
+    });
+    assert.equal(JSON.parse(input).stdin, "retention 30", "stdin reaches the engine");
+  } finally {
+    await srv.close();
+  }
+});
+
+test("team: help needs no engine, and a missing engine is said plainly", async () => {
+  const env = baseEnv(tmp("home-"), { EXCELLENT_RECALL_PLATFORM: "linux", EXCELLENT_RECALL_ARCH: "x64" });
+  for (const args of [["team"], ["team", "--help"], ["team", "help"]]) {
+    const r = await run(args, env);
+    assert.equal(r.code, 0);
+    assert.match(r.out, /team create/);
+    assert.match(r.out, /team join/);
+    assert.match(r.out, /team memory/);
+  }
+  const none = await run(["team", "status"], env);
+  assert.equal(none.code, 1);
+  assert.equal(none.out, "");
+  assert.match(none.err, /isn't installed here/);
+  assert.match((await run(["--help"], env)).out, /team …/);
+});
+
 test("the agent skill has valid front matter and names the Recall tools", async () => {
   const { readFile } = await import("node:fs/promises");
   const doc = await readFile(new URL("../skills/excellent-recall/SKILL.md", import.meta.url), "utf8");
   assert.match(doc, /^---\nname: excellent-recall\ndescription: .{80,1024}\n---\n/);
   for (const tool of ["recall_search", "recall_read", "recall_grep", "recall_sessions"]) assert.ok(doc.includes(tool), tool);
+  assert.ok(doc.includes("npx excellent-recall team"), "the skill names the team commands");
 });

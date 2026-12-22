@@ -90,6 +90,7 @@ case "$1 $2" in
   "recall search") cat >/dev/null; echo '{"ok":true,"sessions":[{"session_id":"claude:a","title":"Retry limit","agent":"claude","hits":[{"snippet":"we set the retry limit to three","cite":"claude:a#4","ts":"2026-11-02T10:00:00Z"}]}]}' ;;
   "recall sessions") echo '{"ok":true,"sessions":[{"session_id":"codex:b","title":"Why the import moved to a queue","agent":"codex","project":"app","started":"2026-11-03T09:00:00Z"}]}' ;;
   "recall mcp") if [ -n "\${FAKE_MCP_NODE:-}" ]; then echo "mcp cwd $(pwd)" >> "\${FAKE_LOG:-/dev/null}"; exec "\$FAKE_MCP_NODE" -e "\$FAKE_MCP_JS"; else cat; fi ;;
+  "team "*) in=""; [ "$3" = set ] && in=$(cat); echo '{"ok":true,"args":"'"$*"'","stdin":"'"$in"'"}' ;;
   "service status") echo '{"ok":true,"installed":false}' ;;
   *) echo '{"ok":false,"error":"unknown command"}' ;;
 esac

@@ -1,4 +1,4 @@
-// npx excellent-recall [install|status|agents|search|index|update|uninstall|doctor|help]
+// npx excellent-recall [install|status|agents|search|index|update|uninstall|doctor|team|help]
 // A thin installer: the engine does the work (recall setup, status, ingest, stop) and is tested in Rust; this file
 // decides which engine to use, downloads and checks it when needed, and says what happened in plain words.
 //
@@ -1090,6 +1090,53 @@ async function mcp(opts, env, home) {
   });
 }
 
+/** Every `team` subcommand the engine has (engine/src/team_cmd.rs). Shown by `team --help`; the engine is the authority. */
+const TEAM_HELP = [
+  ["create --name N [--preset standard|managed|open|contractors] [--repo R]", "start a team on this Mac"],
+  ["invite [--role R]", "make an invite code for a teammate"],
+  ["join <code>", "join a team with an invite code"],
+  ["pending / approve <invite id> --number \"482 193\"", "see and approve people waiting to join"],
+  ["list / status / members / devices", "your teams, this Mac's state, who and what is in the team"],
+  ["role <member> --role R / remove <member> --yes / leave", "change a role, remove someone, leave the team"],
+  ["rules / hold / repos / repo opt-in|opt-out <repo> / route <repo> --to <team>", "what the team shares, and from which repos"],
+  ["memory status|sync|share|private|search|read", "shared team memory; search it with Recall too (scope team)"],
+  ["search <words> / sessions / open <id> / reads / health / coverage", "search and audit the team's shared sessions"],
+  ["web-login / web-sessions / webhook / alert-email / audit-stream", "web sign-in and alerts"],
+  ["recovery show|new|confirm / recover / rotate / add-machine / seal-now", "recovery key and extra Macs"],
+  ["export-evidence / export-sessions / export-mine / export-cards", "exports"],
+  ["withhold <session> --reason R / delete request|approve|cancel|status", "pull back a session, delete the team"],
+];
+
+function teamHelp() {
+  say(`${bold("npx excellent-recall team <command> [options]")}  runs the engine's team command, unchanged`);
+  say("Add --team <name or id> to any command when you are in more than one team.");
+  say("");
+  for (const [cmd, what] of TEAM_HELP) say(`  team ${cmd}\n      ${dim(what)}`);
+  say("");
+  say("The engine answers in JSON. Options and arguments are passed through as typed; the engine has the full list.");
+  say("A command it doesn't know means your engine is older: run npx excellent-recall update.");
+  say(`More: ${DOCS_URL}`);
+  return 0;
+}
+
+/** `team …`: nothing here is team logic. The engine's own `team` command gets the arguments, stdin and output as they are. */
+async function team(args, env, home) {
+  if (!args.length || ["--help", "-h", "help"].includes(args[0])) return teamHelp();
+  const cur = await currentEngine(env, home);
+  if (!cur) {
+    warn(w.notInstalled);
+    return 1;
+  }
+  return new Promise((resolve) => {
+    const child = spawn(cur.engine, ["team", ...args], { stdio: "inherit", env });
+    child.on("error", (e) => {
+      warn(`The engine's team command didn't start: ${e.message}`);
+      resolve(1);
+    });
+    child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
+  });
+}
+
 function help() {
   say(`${bold("npx excellent-recall")}            set up Recall for every coding agent it finds`);
   say("npx excellent-recall --dry-run  show what would change, change nothing");
@@ -1100,6 +1147,7 @@ function help() {
   say("npx excellent-recall update     get the newest engine (signature checked); update off|on for version checks");
   say("npx excellent-recall uninstall  turn Recall off and remove what this installer added");
   say("npx excellent-recall doctor     what this installer sees on this computer");
+  say("npx excellent-recall team …    Excellent Teams from the terminal: team create|join|invite|status|members|memory …");
   say("npx excellent-recall mcp        Recall's MCP server, for a client's config (after setup)");
   say("");
   say(`Options: --yes (no questions), --dry-run, --agent all|${ALL.join(",")} (comma-separated)`);
@@ -1109,6 +1157,15 @@ function help() {
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env, home = env.HOME || homedir()) {
+  // team options belong to the engine, so they skip this file's option check
+  if (argv[0] === "team") {
+    try {
+      return await team(argv.slice(1), env, home);
+    } catch (e) {
+      warn(e.message || String(e));
+      return 1;
+    }
+  }
   let opts;
   try {
     opts = parseArgs(argv);

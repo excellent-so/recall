@@ -38,4 +38,14 @@ Without restarting, `npx excellent-recall search <words>` searches from the shel
 Quote what the sessions say; don't present a guess as something an earlier session decided. Recall replaces the keys
 it recognizes before storing anything, but if a result still shows something secret, don't repeat it.
 
+## Teams
+
+Excellent Teams commands run through the same package, which hands them to the engine:
+`npx excellent-recall team create --name <name>`, `team invite`, `team join <code>`, `team status`, `team members`,
+`team leave`, `team web-login`, `team memory status|sync|share|search`, and the rest listed by
+`npx excellent-recall team --help`. Add `--team <name or id>` when the user is in more than one team. The engine answers
+in JSON. Creating, inviting, removing or leaving changes the team for other people: run those only when the user asks.
+To search what the team shares, call `recall_search` (also `recall_read`, `recall_grep`, `recall_sessions`,
+`recall_context`) with `"scope": "team"`; `recall_team_status` says whether the team index is ready.
+
 Source and docs: https://github.com/excellent-so/recall
