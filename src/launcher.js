@@ -164,17 +164,15 @@ export function setupAnswer({ id, method, params } = {}) {
 }
 const setupServer = () => new Promise((resolve) => createInterface({ input: process.stdin }).on("close", () => resolve(0))
   .on("line", (l) => { let r = null; try { r = setupAnswer(JSON.parse(l)); } catch {} if (r) process.stdout.write(`${JSON.stringify(r)}\n`); }));
-/** `npx excellent-recall mcp`: Recall's MCP server over stdio. Nothing of the launcher's goes to stdout. */
-async function mcp(env, home) {
+async function through(env, home, args, missing) {
   const cur = await findEngine(env, home);
-  if (!cur) { process.stderr.write(`${NOT_INSTALLED}\n`); return setupServer(); }
+  if (!cur) { process.stderr.write(`${NOT_INSTALLED}\n`); return missing(); }
   return new Promise((resolve) => {
-    const child = spawn(cur.engine, ["recall", "mcp"], { stdio: "inherit", env });
-    child.on("error", (e) => { process.stderr.write(`Recall's MCP server didn't start: ${e.message}\n`); resolve(1); });
+    const child = spawn(cur.engine, args, { stdio: "inherit", env });
+    child.on("error", (e) => { process.stderr.write(`The engine didn't start: ${e.message}\n`); resolve(1); });
     child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
   });
 }
-
 export async function main(argv = process.argv.slice(2), env = process.env, home = env.HOME) {
   const json = argv.includes("--json");
   const fail = (exit, error, extra = {}) => {
@@ -193,7 +191,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, home
     const i = argv.indexOf("team");
     return teamMain([...argv.slice(0, i), ...argv.slice(i + 1)], { env, home });
   }
-  if (command === "mcp") return mcp(env, home);
+  // straight to the engine on this terminal's stdio: `mcp` (nothing of the launcher's on stdout), `feed …`, `hooks on|off|plan` (T-1304)
+  if (command === "mcp") return through(env, home, ["recall", "mcp"], setupServer);
+  if (command === "feed" || command === "hooks") return through(env, home, ["recall", ...(command === "hooks" ? ["msg"] : []), command, ...argv.slice(argv.indexOf(command) + 1)], () => 1);
   if (!COMMANDS.includes(command)) return fail(2, `Unknown command ${command}`);
   if ((argv.includes("--dry-run") || argv.includes("-n")) && !["install", "help"].includes(command)) {
     return fail(2, `--dry-run works with setup only, not ${command}`);

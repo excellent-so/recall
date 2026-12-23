@@ -1,6 +1,6 @@
 {
   "name": "excellent-recall",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Shared memory for every agent your team runs. One command gives Claude Code, Codex, Cursor, Gemini CLI and Antigravity a search of past agent sessions, yours and your team's, with a citation for every match. Apple silicon Mac and Linux.",
   "mcpName": "so.excellent/recall",
   "type": "module",

@@ -8,8 +8,8 @@ if (major < 18) {
   process.exit(1);
 }
 const USAGE =
-  "usage: excellent setup|install|status|agents|search|index|update|uninstall|doctor|mcp|version|help\n       excellent team [create|invite|join|status|memory|billing|...]\n       excellent join [pack|plan|prove|status|uninstall|help]\n       excellent threads [hook|sync-hq|send|inbox|claim|find|thread|log|clear]";
-const RECALL = new Set(["install", "setup", "status", "agents", "search", "index", "update", "uninstall", "doctor", "mcp", "version", "help", "--help", "-h", "--version", "-v"]);
+  "usage: excellent setup|install|status|agents|search|index|update|uninstall|doctor|mcp|feed|hooks|version|help\n       excellent team [create|invite|join|status|memory|billing|...]\n       excellent join [pack|plan|prove|status|uninstall|help]\n       excellent threads [hook|sync-hq|send|inbox|claim|find|thread|log|clear]";
+const RECALL = new Set(["install", "setup", "status", "agents", "search", "index", "update", "uninstall", "doctor", "mcp", "feed", "hooks", "version", "help", "--help", "-h", "--version", "-v"]);
 const argv = process.argv.slice(2);
 const [cmd, ...rest] = argv;
 const first = argv.find((a, i) => !a.startsWith("-") && argv[i - 1] !== "--agent");

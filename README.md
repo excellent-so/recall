@@ -2,7 +2,7 @@
 
 Your agents already solved this. Recall lets them find it.
 
-Claude Code and Codex keep a log of every session. Recall indexes those logs on your computer and gives your coding
+Your coding agents keep a log of every session. Recall indexes those logs on your computer and gives your coding
 agents a search of them, so the reason for a decision, the fix that was tried and dropped, or the command that finally
 worked is one question away. Every match cites the session and turn it came from.
 
@@ -33,16 +33,55 @@ start Recall's engine directly and don't need Node.
 | Cursor | `~/.cursor/mcp.json` |
 | Gemini CLI | `~/.gemini/settings.json` |
 | Antigravity | `~/.gemini/config/mcp_config.json` (and `~/.gemini/antigravity-cli/mcp_config.json` when your agy reads that one) |
+| GitHub Copilot CLI | `~/.copilot/mcp-config.json` |
+| Qwen Code | `~/.qwen/settings.json` |
+| Grok Build | `~/.grok/config.toml` |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` |
+| Cline (CLI, and the VS Code extension since it moved there) | `~/.cline/data/settings/cline_mcp_settings.json` |
+| OpenCode | `~/.config/opencode/opencode.json` (or `.jsonc`) |
+| Factory Droid | `~/.factory/mcp.json` |
+| Kilo Code CLI | `~/.config/kilo/kilo.json` (or `.jsonc`) |
+| OpenClaw | `~/.openclaw/openclaw.json` |
+| GitLab Duo CLI | `~/.gitlab/duo/mcp.json` |
+| Amp | `~/.config/amp/settings.json` |
+| Auggie CLI | `~/.augment/settings.json` |
+| Codebuff | `~/.agents/mcp.json` |
+| Junie CLI | `~/.junie/mcp/mcp.json` |
+| Kimi Code CLI | `~/.kimi-code/mcp.json` |
+| Devin | `~/.config/devin/mcp_config.json` |
+| Kiro | `~/.kiro/settings/mcp.json` |
+| OpenHands CLI | `~/.openhands/mcp.json` |
+| Open Interpreter | `~/.openinterpreter/config.toml` |
+| Zed | `~/.config/zed/settings.json` |
+| Pi | `~/.pi/agent/mcp.json` |
+| Hermes Agent | `~/.hermes/config.yaml` |
+| goose | `~/.config/goose/config.yaml` |
+| Continue | `~/.continue/mcpServers/excellent_recall.json` (a file of Recall's own) |
+| Amazon Q Developer CLI | `~/.aws/amazonq/mcp.json` |
+| Crush | `~/.config/crush/crush.json` |
+| Rovo Dev CLI | the MCP file Rovo Dev made (`~/.rovodev/mcp.json` or `mcp_config.json`) |
+| Mistral Vibe | `~/.vibe/config.toml` |
+| Roo Code | its MCP settings file in VS Code's storage, once Roo Code made it |
+| Warp | `~/.warp/.mcp.json` |
+
+Trae keeps MCP servers in a config file per project, with no user-level file; add `excellent_recall` there yourself.
+Grok Bot runs in the cloud, so it searches your team's memory through the remote connector your Mac serves (Excellent,
+Settings, Recall, Connected assistants); `npx excellent-recall --agent grok-bot` prints the steps.
+The full list of the 43 agents Excellent knows, with each one's source, is in
+[docs/recall/agent-mcp-coverage.md](https://gitlab.com/excellentso/excellent-watch/-/blob/main/docs/recall/agent-mcp-coverage.md).
 
 Each file gets one entry, `excellent_recall`, and nothing else changes. A file that is a link (or sits in a linked
-folder), has comments or isn't plain JSON is never written: the installer prints the lines to paste instead. An
+folder), has comments or isn't plain JSON (or, for TOML, defines its servers as dotted keys or an inline table; for
+YAML, writes its servers' key inline) is never written: the installer prints the lines to paste instead. A YAML or
+TOML edit is read back with a parser before it is written, and must change nothing but Recall's own entry. An
 `excellent_recall` entry it didn't write is left alone.
 
-Recall indexes Claude Code and Codex sessions; Cursor, Gemini CLI and Antigravity search that history. So setup needs
-Claude Code or Codex too: `--agent cursor` on its own works once Recall is on.
+Recall indexes the session logs of every agent it knows (42 of the 43 on excellent.so/agents; Grok Bot keeps none on
+your computer), whether or not that agent is connected. Any connected agent searches all of it. With no Claude Code or
+Codex on the computer, setup turns the index on by itself and connects the other agents it finds.
 
 Every agent searches the project it is working in, by default. Claude Code and Codex can be allowed to search all your
-projects in Excellent, Settings, Recall. Cursor, Gemini CLI and Antigravity search only the folder they start Recall in.
+projects in Excellent, Settings, Recall. The other agents search only the folder they start Recall in.
 
 ## What setup does
 
@@ -78,9 +117,14 @@ npx excellent-recall update           # get the newest engine (signature checked
 npx excellent-recall update off       # status stops asking excellent.so for the latest version (update on: back on)
 npx excellent-recall uninstall        # turn Recall off and put every file back
 npx excellent-recall doctor           # what the installer sees, and a test over MCP
+npx excellent-recall feed follow https://www.excellent.so/feeds/zod-4 --for-repo .   # follow a feed of lessons
+npx excellent-recall hooks on         # the hooks a lesson needs to stop Claude Code or Codex before a call
 ```
 
-Agents: `claude`, `codex`, `cursor`, `gemini`, `antigravity`, `antigravity_cli`, or `all`.
+Agents: `claude`, `codex`, `cursor`, `gemini`, `antigravity`, `antigravity_cli`, `copilot`, `qwen`, `grok`, `windsurf`,
+`cline`, `opencode`, `droid`, `kilo`, `openclaw`, `gitlab-duo`, `amp`, `auggie`, `codebuff`, `junie`, `kimi`, `devin`,
+`kiro`, `openhands`, `open-interpreter`, `zed`, `pi`, `hermes`, `goose`, `continue`, `amazon-q`, `crush`, `rovo-dev`,
+`vibe`, `roo`, `oz` (Warp), or `all`. `grok-bot` prints the remote connector steps and is never part of `all`.
 
 Recall doesn't add memory when a session starts unless you ask. To turn it on for Claude Code and Codex, run setup
 with `--session-brief`: the agent's model then receives a short recap of the project at the start of each session.
@@ -99,7 +143,8 @@ npx excellent-recall team memory enable --yes                     # share the re
 ```
 
 Two steps stay with people: each teammate agrees for themselves (no agent can approve it for them), and an owner pays at
-Stripe. The same steps are MCP tools (`team_create`, `team_invite`, `team_join`, `team_status`, `team_memory_enable`).
+Stripe. The same steps are MCP tools (`team_create`, `team_invite`, `team_join`, `team_status`, `team_memory_enable`,
+`team_memory_remove`, `team_billing_checkout`).
 Guide for agents: https://excellent.so/docs/teams/agents
 
 ## Messages between agents
@@ -175,8 +220,8 @@ It searches the project the client starts it in.
 ## Limits
 
 - Keyword search: Recall matches words, not meanings.
-- It indexes Claude Code, Codex, Gemini CLI, Antigravity, Grok and Cursor sessions. Cursor, Gemini CLI and Antigravity
-  search within the project they start Recall in.
+- It indexes the session logs of 42 agents (all on excellent.so/agents but Grok Bot). Agents other than Claude Code and
+  Codex search within the project they start Recall in.
 - The first index of a very large history (10,000 sessions) takes about 20 minutes; nothing is searchable for the
   first few minutes. The index takes about two thirds of your logs' size on disk, and Recall stops adding sessions
   when less than 10 GB is free.
