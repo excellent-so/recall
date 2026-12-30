@@ -115,7 +115,7 @@ export function parseVersionFile(text) {
 }
 
 /**
- * Fetches and checks the release's signed list. Returns `{ base, sums, version }`. Throws with words a person can act
+ * Fetches and checks the release's signed list. Returns `{ base, sums, version, files }`. Throws with words a person can act
  * on when the signature is missing or wrong.
  */
 export async function fetchRelease(env = process.env, { timeoutMs = 120_000 } = {}) {
@@ -140,7 +140,8 @@ export async function fetchRelease(env = process.env, { timeoutMs = 120_000 } = 
   if (sha256(v) !== sums.get("VERSION")) throw new Error("The release's VERSION file doesn't match its checksum.");
   const version = parseVersionFile(v.toString("utf8"));
   if (!version) throw new Error("The release's VERSION file has no version number. Nothing was installed.");
-  return { base, sums, version };
+  // the signed files themselves, so the engine can check them again without fetching (it may have no curl)
+  return { base, sums, version, files: { SHA256SUMS: sumsBuf, "SHA256SUMS.sig": sigBuf, VERSION: v } };
 }
 
 /** Downloads `asset`, checks it against the signed list and installs it at `dest` in one rename. */

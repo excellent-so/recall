@@ -6,7 +6,7 @@
 // question an answer can carry (at a terminal only), and exits with the answer's code.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -138,14 +138,13 @@ async function bootstrap(env, json = false) {
   if (!plat.ok) return fail(`${plat.why} Nothing was installed.`);
   const release = await fetchRelease(env);
   if (!release.sums.get(plat.asset)) {
-    if (plat.os === "macos") {
-      return fail(`Release ${release.version} is missing the required Apple silicon engine (${plat.asset}) in SHA256SUMS. Nothing was installed.`);
-    }
+    if (plat.os === "macos") return fail(`Release ${release.version} is missing the required Apple silicon engine (${plat.asset}) in SHA256SUMS. Nothing was installed.`);
     return fail(`This release has no engine for ${plat.os} on ${plat.arch}. Nothing was installed.`);
   }
   const dir = mkdtempSync(join(tmpdir(), "excellent-recall-"));
   const engine = join(dir, "excellent-engine");
   await installEngine({ release, asset: plat.asset, dest: engine });
+  for (const [name, buf] of Object.entries(release.files || {})) writeFileSync(join(dir, name), buf, { mode: 0o600 }); // the installer checks these again, without curl
   const n = await E.run(engine, ["recall", "npx", "--version"], { env, timeoutMs: 30_000 });
   if (n?.ok !== true) {
     rmSync(dir, { recursive: true, force: true });
@@ -164,11 +163,11 @@ export function setupAnswer({ id, method, params } = {}) {
 }
 const setupServer = () => new Promise((resolve) => createInterface({ input: process.stdin }).on("close", () => resolve(0))
   .on("line", (l) => { let r = null; try { r = setupAnswer(JSON.parse(l)); } catch {} if (r) process.stdout.write(`${JSON.stringify(r)}\n`); }));
-async function through(env, home, args, missing) {
+async function through(env, home, args, missing, argv0) {
   const cur = await findEngine(env, home);
   if (!cur) { process.stderr.write(`${NOT_INSTALLED}\n`); return missing(); }
   return new Promise((resolve) => {
-    const child = spawn(cur.engine, args, { stdio: "inherit", env });
+    const child = spawn(cur.engine, args, { stdio: "inherit", env, ...(argv0 ? { argv0 } : {}) });
     child.on("error", (e) => { process.stderr.write(`The engine didn't start: ${e.message}\n`); resolve(1); });
     child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
   });
@@ -193,7 +192,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, home
   }
   // straight to the engine on this terminal's stdio: `mcp` (nothing of the launcher's on stdout), `feed …`, `hooks on|off|plan` (T-1304)
   if (command === "mcp") return through(env, home, ["recall", "mcp"], setupServer);
-  if (command === "feed" || command === "hooks") return through(env, home, ["recall", ...(command === "hooks" ? ["msg"] : []), command, ...argv.slice(argv.indexOf(command) + 1)], () => 1);
+  if (command === "feed" || command === "hooks") return through(env, home, ["recall", ...(command === "hooks" ? ["msg"] : []), command, ...argv.slice(argv.indexOf(command) + 1)], () => 1, "excellent"); // argv0: exit 1 on {"ok":false} (CONTRACT.md)
   if (!COMMANDS.includes(command)) return fail(2, `Unknown command ${command}`);
   if ((argv.includes("--dry-run") || argv.includes("-n")) && !["install", "help"].includes(command)) {
     return fail(2, `--dry-run works with setup only, not ${command}`);

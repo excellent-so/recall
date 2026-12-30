@@ -41,10 +41,17 @@ it recognizes before storing anything, but if a result still shows something sec
 ## Teams
 
 Excellent Teams commands run through the same package, which hands them to the engine:
-`npx excellent-recall team create --name <name>`, `team invite`, `team join <code>`, `team status`, `team members`,
-`team leave`, `team web-login`, `team memory status|sync|share|search`, and the rest listed by
-`npx excellent-recall team --help`. Add `--team <name or id>` when the user is in more than one team. The engine answers
-in JSON. Creating, inviting, removing or leaving changes the team for other people: run those only when the user asks.
+`npx excellent-recall team create --name <name>`, `team invite`, `team join`, `team status`, `team members`,
+`team leave`, `team web-login`, `team memory enable --yes`, `team memory status|sync|share|search`,
+`team billing checkout`, and the rest listed by `npx excellent-recall team --help`.
+
+Never put an invite code on the command line: pipe it to `team join` on standard input, for example
+`printf '%s' "$INVITE_CODE" | npx excellent-recall team join`. `team memory enable --yes` shares the repositories the
+user chose with the team. Two steps stay with people: each teammate agrees for themselves (no agent can approve it for
+them), and an owner pays at Stripe (`team billing checkout` returns the link; the MCP tool is `team_billing_checkout`).
+The same steps are MCP tools: `team_create`, `team_invite`, `team_join`, `team_status`, `team_memory_enable`,
+`team_memory_remove`, `team_billing_checkout`. Add `--team <name or id>` when the user is in more than one team. The engine answers
+in JSON. Creating, inviting, enabling shared memory, removing or leaving changes the team for other people: run those only when the user asks.
 To search what the team shares, call `recall_search` (also `recall_read`, `recall_grep`, `recall_sessions`,
 `recall_context`) with `"scope": "team"`; `recall_team_status` says whether the team index is ready.
 
