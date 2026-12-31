@@ -18,7 +18,7 @@ export const AGENT_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "AI_AGENT"
   "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID", "GEMINI_CLI", "GROK_AGENT", "GROK_AGENT_ID", "GROK_SESSION_ID", "GROK_HOOK_EVENT",
   "CURSOR_AGENT", "DEVIN_PROJECT_DIR"]; // the engine's list (engine/src/recall/msg.rs)
 
-const NO_ENGINE = "No Excellent engine on this Mac. Install the Excellent app first (or npx excellent-recall, which installs the engine), then run excellent join again.";
+const NO_ENGINE = "No Excellent engine on this Mac. Install the Excellent app first (or npx -y excellent-recall, which installs the engine), then run excellent join again.";
 
 /** The engine that runs join: EXCELLENT_TEST_BIN (tests), else --engine, else the app's, else ~/.local/bin. */
 export function findEngine(argv, env, home) {
@@ -179,7 +179,7 @@ export async function joinMain(argv, { env = process.env, home = env.HOME || hom
       if (usage.usage) process.stdout.write(`${usage.usage}\n`);
       // an engine from before join answers with its recall usage line
       if (/^usage: excellent-engine recall/.test(String(usage.error || ""))) {
-        process.stderr.write("This Excellent engine has no join yet: update the app (or npx excellent-recall update).\n");
+        process.stderr.write("This Excellent engine has no join yet: update the app (or npx -y excellent-recall update).\n");
         return 1;
       }
     }

@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { appEngine, installedEnginePath, isExecutable } from "./platform.js";
 
-const NO_ENGINE = "No Excellent engine found. Run npx excellent-recall --yes first, or install the Excellent app.";
+const NO_ENGINE = "No Excellent engine found. Run npx -y excellent-recall --yes first, or install the Excellent app.";
 
 /** Extracts optional `--engine <path>` from argv without mutating the rest. */
 function splitEngineFlag(argv) {

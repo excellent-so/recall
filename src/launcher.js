@@ -1,4 +1,4 @@
-// npx excellent-recall: a launcher. Recall's installer runs in the engine (`excellent-engine recall npx …`,
+// npx -y excellent-recall: a launcher. Recall's installer runs in the engine (`excellent-engine recall npx …`,
 // engine/src/recall/rest/installer.rs); this file finds the right engine, or fetches a first one from Excellent's
 // signed release (download.js, signature checked before it runs), and passes every command straight through.
 //
@@ -18,7 +18,7 @@ import { ask, bold, dim, green } from "./ui.js";
 
 const PKG = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const DOCS_URL = "https://excellent.so/docs/recall";
-const NOT_INSTALLED = "Recall isn't installed here. Run npx excellent-recall to set it up.";
+const NOT_INSTALLED = "Recall isn't installed here. Run npx -y excellent-recall to set it up.";
 const COMMANDS = ["install", "setup", "status", "agents", "search", "index", "update", "uninstall", "doctor", "help", "mcp", "version", "team"];
 const emitJson = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 
@@ -203,14 +203,14 @@ export async function main(argv = process.argv.slice(2), env = process.env, home
     let cur = found?.installer ? found : null;
     if (!cur) {
       if (command === "help") {
-        const summary = "npx excellent-recall sets up Recall for every coding agent it finds.";
+        const summary = "npx -y excellent-recall sets up memory for every agent it finds.";
         if (json) emitJson({ ok: true, exit: 0, command: "help", summary, docs: DOCS_URL });
         else process.stdout.write(`${summary}\nMore: ${DOCS_URL}\n`);
         return 0;
       }
       // a release's engine runs the installer: to set up, to update an engine from before it, or to undo a setup
       if (!["install", "update", "uninstall"].includes(command)) {
-        const msg = found ? `Recall's engine here (${found.version}) is older than this installer. Run npx excellent-recall update.` : NOT_INSTALLED;
+        const msg = found ? `Recall's engine here (${found.version}) is older than this installer. Run npx -y excellent-recall update.` : NOT_INSTALLED;
         if (json) emitJson({ ok: false, exit: 1, error: msg });
         else process.stdout.write(`${msg}\n`);
         return 1;
@@ -218,7 +218,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, home
       // nothing is fetched for a run that would change nothing: no terminal to ask at, and no --yes
       const yes = argv.includes("--yes") || argv.includes("-y");
       if (!yes && (!isTTY() || json) && !argv.includes("--dry-run") && !argv.includes("-n") && command !== "update") {
-        const again = command === "install" ? "npx excellent-recall --yes" : `npx excellent-recall ${command} --yes`;
+        const again = command === "install" ? "npx -y excellent-recall --yes" : `npx -y excellent-recall ${command} --yes`;
         return fail(1, `This isn't a terminal, so nothing was changed. To go ahead without questions, run: ${again}`);
       }
       const b = await bootstrap(env, json);

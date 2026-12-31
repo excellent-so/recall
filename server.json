@@ -3,17 +3,17 @@
   "name": "so.excellent/recall",
   "title": "Excellent",
   "description": "Shared memory for your team's agents: cited search of past sessions, local first.",
-  "websiteUrl": "https://excellent.so/memory",
+  "websiteUrl": "https://www.excellent.so/memory",
   "repository": {
     "url": "https://github.com/excellent-so/recall",
     "source": "github"
   },
-  "version": "0.3.4",
+  "version": "0.3.5",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "excellent-recall",
-      "version": "0.3.4",
+      "version": "0.3.5",
       "transport": {
         "type": "stdio"
       },

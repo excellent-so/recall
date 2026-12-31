@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.5
+
+- README leads with shared memory, and has a prompt you can paste into your agent to have it do the setup.
+- Commands in the README, the skill and the launcher's own messages now include `-y`, so npx doesn't stop to ask. Lines
+  printed by the engine follow in its next release.
+- The homepage link goes to https://www.excellent.so/memory.
+- No change to how setup, search or teams work.
+
 ## 0.3.4
 
 - SKILL.md, Teams section: the consent rule now also covers enabling shared memory (`team memory enable --yes` skips the confirmation, so agents run it only when the user asks).

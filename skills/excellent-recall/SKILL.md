@@ -14,14 +14,14 @@ account, no AI model and no server: results are the words the agents wrote, each
 You'll know because no `recall_*` tools are available. Tell the user what setup does, then ask before running it:
 
 ```sh
-npx excellent-recall
+npx -y excellent-recall
 ```
 
 It finds Claude Code and Codex, says how much history it found and how much disk the index takes, adds Recall to both
 agents, and indexes in the background. It asks first; `--yes` skips the question. The user then restarts the agent.
-`npx excellent-recall doctor` explains what it sees; `npx excellent-recall uninstall` removes everything it added.
+`npx -y excellent-recall doctor` explains what it sees; `npx -y excellent-recall uninstall` removes everything it added.
 
-Without restarting, `npx excellent-recall search <words>` searches from the shell.
+Without restarting, `npx -y excellent-recall search <words>` searches from the shell.
 
 ## Answering from past sessions
 
@@ -41,12 +41,12 @@ it recognizes before storing anything, but if a result still shows something sec
 ## Teams
 
 Excellent Teams commands run through the same package, which hands them to the engine:
-`npx excellent-recall team create --name <name>`, `team invite`, `team join`, `team status`, `team members`,
+`npx -y excellent-recall team create --name <name>`, `team invite`, `team join`, `team status`, `team members`,
 `team leave`, `team web-login`, `team memory enable --yes`, `team memory status|sync|share|search`,
-`team billing checkout`, and the rest listed by `npx excellent-recall team --help`.
+`team billing checkout`, and the rest listed by `npx -y excellent-recall team --help`.
 
 Never put an invite code on the command line: pipe it to `team join` on standard input, for example
-`printf '%s' "$INVITE_CODE" | npx excellent-recall team join`. `team memory enable --yes` shares the repositories the
+`printf '%s' "$INVITE_CODE" | npx -y excellent-recall team join`. `team memory enable --yes` shares the repositories the
 user chose with the team. Two steps stay with people: each teammate agrees for themselves (no agent can approve it for
 them), and an owner pays at Stripe (`team billing checkout` returns the link; the MCP tool is `team_billing_checkout`).
 The same steps are MCP tools: `team_create`, `team_invite`, `team_join`, `team_status`, `team_memory_enable`,
